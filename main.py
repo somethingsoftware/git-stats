@@ -21,6 +21,9 @@ def timed_function(title: str, func: Callable[..., Any], *args: Any, **kwargs: A
     print(f"{title} {time.time() - start} seconds.")
     return ret
 
+# bubble color for languages GitHub has no color for
+UNKNOWN_LANG_COLOR = '#cccccc'
+
 def spread_duplicate_points(df: pd.DataFrame, spread: float = 0.06) -> pd.DataFrame:
     """Nudge languages that share the exact same (files, repos) point onto a
     small ring around it so every bubble stays visible. The offset is
@@ -170,6 +173,15 @@ def main(username: str, max_repos: int, excluded_langs: str, excluded_repos: str
     df = df.sort_values(by="lines", ascending=False) # type: ignore
     df = spread_duplicate_points(df)
 
+    # color each bubble with GitHub's color for that language
+    gh_colors = timed_function("Fetched language colors in", github.get_language_colors)
+    palette: dict[str, str] | None = None
+    if gh_colors:
+        palette = {str(lang): github.language_color(str(lang), gh_colors) or UNKNOWN_LANG_COLOR
+                   for lang in df.index}
+    else:
+        print("Couldn't fetch GitHub language colors, using default color.")
+
     plt.figure(figsize=(12, 8)) # type: ignore
     # use the scatterplot function to build the bubble map
     ax = sns.scatterplot( # type: ignore
@@ -177,6 +189,8 @@ def main(username: str, max_repos: int, excluded_langs: str, excluded_repos: str
         x="files",
         y="repos",
         size="lines",
+        hue="name" if palette else None,
+        palette=palette,
         legend=False,
         sizes=(20, 2000),
         alpha=0.6,
