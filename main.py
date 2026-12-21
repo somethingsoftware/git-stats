@@ -38,6 +38,31 @@ def spread_duplicate_points(df: pd.DataFrame, spread: float = 0.06) -> pd.DataFr
             df.at[idx, 'repos'] *= math.exp(spread * math.sin(angle))
     return df
 
+def count_label_overlaps(texts: list[Any], ax: Any) -> int:
+    """Count pairs of labels whose boxes overlap on screen."""
+    renderer = ax.figure.canvas.get_renderer()
+    boxes = [t.get_bbox_patch().get_window_extent(renderer) for t in texts]
+    return sum(a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+def separate_labels(texts: list[Any], ax: Any, x: list[float], y: list[float],
+                    max_attempts: int = 5) -> None:
+    """Push labels apart with adjustText, rerunning with stronger repulsion
+    while any still overlap. The result depends on font metrics and library
+    versions, so a single pass isn't always enough. x and y are the data
+    points, which labels are also kept off of."""
+    force = 0.1
+    for _ in range(max_attempts):
+        _, arrows = adjust_text(texts, x=x, y=y, ax=ax, expand=(1.3, 1.6), iter_lim=2000,
+                                force_text=(force, 2 * force),
+                                arrowprops=dict(arrowstyle='-', color='gray', lw=0.5))
+        ax.figure.canvas.draw()
+        if count_label_overlaps(texts, ax) == 0:
+            return
+        # the next pass draws its own leader lines
+        for arrow in arrows:
+            arrow.remove()
+        force *= 2
+
 @dataclass
 class DowloadConfig:
     tmp_dir: str
@@ -177,8 +202,7 @@ def main(username: str, max_repos: int, excluded_langs: str, excluded_repos: str
 
     # move the labels apart so they don't overlap each other,
     # and draw a line back to the point when a label is moved
-    adjust_text(texts, ax=ax, expand=(1.3, 1.6), iter_lim=2000,
-                arrowprops=dict(arrowstyle='-', color='gray', lw=0.5))
+    separate_labels(texts, ax, list(df['files']), list(df['repos']))
 
     print(f"Total time: {time.time() - total_start} seconds.")
     # show the graph
