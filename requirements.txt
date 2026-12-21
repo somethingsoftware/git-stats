@@ -1,3 +1,4 @@
+adjustText==1.4.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.1
@@ -14,6 +15,7 @@ pillow==13.0.0
 pyparsing==3.3.4
 python-dateutil==4.0.0
 requests==2.34.2
+scipy==1.18.1
 seaborn==0.13.2
 tzdata==2026.6
 urllib3==2.8.1

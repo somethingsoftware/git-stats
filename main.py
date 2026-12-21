@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import math
 import click
 from typing import Any, Callable
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ import tempfile
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
+from adjustText import adjust_text # type: ignore
 import re
 
 from github import github
@@ -18,6 +20,48 @@ def timed_function(title: str, func: Callable[..., Any], *args: Any, **kwargs: A
     ret = func(*args, **kwargs)
     print(f"{title} {time.time() - start} seconds.")
     return ret
+
+def spread_duplicate_points(df: pd.DataFrame, spread: float = 0.06) -> pd.DataFrame:
+    """Nudge languages that share the exact same (files, repos) point onto a
+    small ring around it so every bubble stays visible. The offset is
+    multiplicative so it looks the same size anywhere on the log axes."""
+    df = df.copy()
+    df['files'] = df['files'].astype(float)
+    df['repos'] = df['repos'].astype(float)
+    for _, group in df.groupby(['files', 'repos']): # type: ignore
+        count = len(group)
+        if count < 2:
+            continue
+        for i, idx in enumerate(group.index):
+            angle = 2 * math.pi * i / count
+            df.at[idx, 'files'] *= math.exp(spread * math.cos(angle))
+            df.at[idx, 'repos'] *= math.exp(spread * math.sin(angle))
+    return df
+
+def count_label_overlaps(texts: list[Any], ax: Any) -> int:
+    """Count pairs of labels whose boxes overlap on screen."""
+    renderer = ax.figure.canvas.get_renderer()
+    boxes = [t.get_bbox_patch().get_window_extent(renderer) for t in texts]
+    return sum(a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+def separate_labels(texts: list[Any], ax: Any, x: list[float], y: list[float],
+                    max_attempts: int = 5) -> None:
+    """Push labels apart with adjustText, rerunning with stronger repulsion
+    while any still overlap. The result depends on font metrics and library
+    versions, so a single pass isn't always enough. x and y are the data
+    points, which labels are also kept off of."""
+    force = 0.1
+    for _ in range(max_attempts):
+        _, arrows = adjust_text(texts, x=x, y=y, ax=ax, expand=(1.3, 1.6), iter_lim=2000,
+                                force_text=(force, 2 * force),
+                                arrowprops=dict(arrowstyle='-', color='gray', lw=0.5))
+        ax.figure.canvas.draw()
+        if count_label_overlaps(texts, ax) == 0:
+            return
+        # the next pass draws its own leader lines
+        for arrow in arrows:
+            arrow.remove()
+        force *= 2
 
 @dataclass
 class DowloadConfig:
@@ -122,28 +166,43 @@ def main(username: str, max_repos: int, excluded_langs: str, excluded_repos: str
 
     df = pd.DataFrame(languages).transpose() # type: ignore
 
+    # draw the biggest bubbles first so smaller ones stay visible on top
+    df = df.sort_values(by="lines", ascending=False) # type: ignore
+    df = spread_duplicate_points(df)
+
+    plt.figure(figsize=(12, 8)) # type: ignore
     # use the scatterplot function to build the bubble map
-    sns.scatterplot( # type: ignore
+    ax = sns.scatterplot( # type: ignore
         data=df,
         x="files",
         y="repos",
         size="lines",
         legend=False,
-        sizes=(20, 2000))
+        sizes=(20, 2000),
+        alpha=0.6,
+        edgecolor='black',
+        linewidth=0.5)
 
     plt.xscale('log') # type: ignore
     plt.yscale('log') # type: ignore
+    # pad the axes so bubbles on the edges aren't clipped
+    ax.margins(0.15)
+
+    texts = []
     for i in range(df.shape[0]):
         frame: pd.Series[Any] = df.iloc[i]
-        bbox = dict(facecolor='black', alpha=0.6)
+        bbox = dict(facecolor='black', alpha=0.6, boxstyle='round,pad=0.2')
         fontdict = dict(color='white', size=9)
-        plt.text( # type: ignore
-            # add space using the log function to label the bubbles
-            x=frame.files+(frame.files*0.1),
-            y=frame.repos+(frame.repos*0.1),
+        texts.append(plt.text( # type: ignore
+            x=frame.files,
+            y=frame.repos,
             s=str(frame.name),
             fontdict=fontdict,
-            bbox=bbox)
+            bbox=bbox))
+
+    # move the labels apart so they don't overlap each other,
+    # and draw a line back to the point when a label is moved
+    separate_labels(texts, ax, list(df['files']), list(df['repos']))
 
     print(f"Total time: {time.time() - total_start} seconds.")
     # show the graph
